@@ -41,6 +41,7 @@ docs/
   PerformanceRecommendations.md — prod-scale performance analysis + prioritized plan
   aks.md          — AKS deployment analysis (topology, per-tier sizing, E2E latency budget)
   deploy.md       — deployment guide: podman local builds (registry-free), Helm chart, GitLab CI kaniko, dev->test->uat->prod
+  resource-requirements.md — what the Resource specialist is for, stated against today's capability; which parts a conventional GPN/OU lookup application could not do, and which parts it would do better
 
 deploy/ (branch AKS-DEPLOY)
   chart/          — ONE Helm chart for both services (deployments incl. parquet initContainer, services, ingress, networkpolicy, HPA, PDBs, SecretProviderClass, configmaps)
