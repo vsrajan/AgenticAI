@@ -155,22 +155,52 @@ where AKS supplies a federated token instead. Same code, different
 variables. Useful when the test VM is in another subscription and a
 user-assigned managed identity is not an option.
 
+Settings go in `mcp-server/.env` -- the same gitignored file the
+server reads, so there is one place for them rather than a shell you
+have to remember to export in. Copy the template and fill in six
+values:
+
 ```bash
 cd mcp-server
+cp .env.example .env
+```
 
-# credentials in the ENVIRONMENT, never on the command line --
-# an argument is visible in `ps` to every user on the box
-export AZURE_TENANT_ID=<tenant>
-export AZURE_CLIENT_ID=<application-client-id>
-export AZURE_CLIENT_SECRET=<secret>
-export MCP_PARQUET_STAGE_ACCOUNT=<storage-account>
-export MCP_PARQUET_STAGE_CONTAINER=<container>
-export MCP_PARQUET_STAGE_PREFIX=export
+```bash
+# mcp-server/.env
+AZURE_TENANT_ID=<tenant-guid>
+AZURE_CLIENT_ID=<application-client-id>
+AZURE_CLIENT_SECRET=<secret>
+MCP_PARQUET_STAGE_ACCOUNT=<storage-account>
+MCP_PARQUET_STAGE_CONTAINER=<container>
+MCP_PARQUET_STAGE_PREFIX=export
+```
 
+**There is no subscription id**, and none is needed. The blob data
+plane addresses the account by URL and authorises with the token plus
+the role assignment; a subscription is only needed for the `az`
+command that CREATES that role assignment. `AZURE_CLIENT_ID` is the
+application (client) id of the app registration, not its object id --
+using the object id fails at token acquisition.
+
+A real environment variable overrides the file, so a one-off is easy:
+
+```bash
+MCP_PARQUET_STAGE_PREFIX=export/2026-12 uv run python check_staging.py
+```
+
+Never pass the secret as a command-line ARGUMENT -- an argument is
+visible in `ps` to every user on the box. A variable is not.
+
+```bash
 uv run python check_staging.py                      # access + inventory only
 uv run python check_staging.py --download --twice   # + real download, + marker skip
 uv run python check_staging.py --download --duckdb  # + load the tables
 ```
+
+The secret is a test-only artifact. In the cluster there is no secret
+at all: the workload identity webhook injects `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID` and `AZURE_FEDERATED_TOKEN_FILE`, and the same
+`DefaultAzureCredential` call uses those instead.
 
 Four phases, each exiting non-zero with a diagnosis rather than a
 traceback:

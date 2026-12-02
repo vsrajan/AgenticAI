@@ -12,21 +12,30 @@ pass here means the module works, not that a similar script works.
     uv run python check_staging.py --download --twice  # + marker skip
     uv run python check_staging.py --download --duckdb # + load the tables
 
-Credentials come from the environment, never the command line -- an
-argument is visible in `ps` to every user on the box:
+Credentials and settings go in mcp-server/.env, the same gitignored
+file the server reads. Real environment variables override it, so a
+one-off can be passed inline. Never pass a secret as a command-line
+ARGUMENT -- that is visible in `ps` to every user on the box.
 
-    export AZURE_TENANT_ID=<tenant>
-    export AZURE_CLIENT_ID=<app-registration-client-id>
-    export AZURE_CLIENT_SECRET=<secret>        # service principal
-    export MCP_PARQUET_STAGE_ACCOUNT=<storage-account>
-    export MCP_PARQUET_STAGE_CONTAINER=<container>
-    export MCP_PARQUET_STAGE_PREFIX=export
+    # mcp-server/.env
+    AZURE_TENANT_ID=<tenant-guid>
+    AZURE_CLIENT_ID=<application-client-id>
+    AZURE_CLIENT_SECRET=<secret>
+    MCP_PARQUET_STAGE_ACCOUNT=<storage-account>
+    MCP_PARQUET_STAGE_CONTAINER=<container>
+    MCP_PARQUET_STAGE_PREFIX=export
 
-A service principal with a secret needs NO code change. The container
+There is NO subscription id here, and none is needed: the blob
+data plane addresses the account by URL and authorises with the token
+plus the role assignment. A subscription is only needed for the `az`
+control-plane command that CREATES that role assignment.
+
+A service principal with a secret needs no code change. The container
 uses DefaultAzureCredential, whose chain tries EnvironmentCredential
 first, so those three variables are picked up exactly where AKS would
 instead supply AZURE_FEDERATED_TOKEN_FILE. Same code, different
-variables -- which is the point of testing it this way.
+variables -- which is the point of testing it this way. The secret is
+a TEST-ONLY artifact: in the cluster there is no secret at all.
 
 The service principal needs Storage Blob Data Reader on the account
 (or the container). Owner/Contributor on the subscription does NOT
@@ -43,6 +52,17 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+
+# same .env the server reads (mcp-server/.env, gitignored), so the
+# staging variables live in one place rather than being exported by
+# hand. Real environment variables win over the file, which is what
+# makes a one-off override on the command line work.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).parent / ".env")
+except ImportError:  # pragma: no cover -- dotenv is a project dependency
+    pass
 
 # azure-identity logs a chain failure itself, and python's last-resort
 # handler prints it -- which duplicates the message this script already
