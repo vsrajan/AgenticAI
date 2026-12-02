@@ -45,7 +45,7 @@ docs/
   aks.md          — AKS deployment analysis (topology, per-tier sizing, E2E latency budget)
   deploy.md       — deployment guide: podman local builds (registry-free), Helm chart, GitLab CI kaniko, dev->test->uat->prod
   resource-requirements.md — what the Resource specialist is for, stated against today's capability; which parts a conventional GPN/OU lookup application could not do, and which parts it would do better
-  mcp-aks.md      — MCP server standalone on AKS behind the Istio internal gateway (branch mcp-aks): what is already verified off-cluster, the four pre-flight questions, build/secrets/deploy, and the startupProbe and staging-marker checks that are easy to skip
+  mcp-aks.md      — deploy + test the MCP server standalone on AKS behind the Istio internal gateway (branch mcp-aks). Part 1 is the cluster, command by command: four pre-flight checks, podman build with the internal-registry args, workload-identity federation and role assignments, the ONE Key Vault secret an MCP-only release needs, helm install with the values-mcp-only overlay, and verifying the route with curl --resolve before DNS exists. Part 2 runs the agent as a separate process against it, driven through webclient_api.html, with six test questions ordered so a failure localises. Appendices: what is already verified off-cluster, a troubleshooting table, rollback
 
 deploy/ (branch AKS-DEPLOY)
   chart/          — ONE Helm chart for both services, each tier behind mcp.enabled / agent.enabled (deployments, services, nginx ingress for the agent, networkpolicy, HPA, PDBs, SecretProviderClass, configmaps)
