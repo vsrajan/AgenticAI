@@ -1,13 +1,15 @@
 # The branch graph
 
-Verified against the repository on 2026-09-17.
+Verified against the repository on 2026-12-02.
 
-**It was a straight line. It is not any more.** Ten branches still sit in
-one stack, each based on the tip of the one before it, but the top has
-FORKED: `ResourceAgentOnly` and `stdio` share history up to `c52a46d`
-and have diverged since. `prompt_hardening` then branched off the `stdio`
-side. So there are two heads, not one tip, and "rebase everything in
-order" is no longer a single loop.
+**One stack, two forks, four heads.** Eight branches sit in a straight
+line from `streamable-http` up to `denorm_bugfix`, each based on the tip
+of the one before it, with the default branch one commit aside (it
+carries this file, pending the next cascade). Above `denorm_bugfix` it
+splits twice: `mcp-aks` forks there, and the `stdio` line forks again at
+`c52a46d` into `ResourceAgentOnly`, with `prompt_hardening` hanging off
+`de574b1` further up. So "rebase everything in order" is not one loop,
+and only one of the four heads is being worked on.
 
 **Nothing is merged.** `claude/mcp-html-docs-server-S9jg9` is the default
 branch and it sits at the BOTTOM: 50 commits, while the longest head has
@@ -18,10 +20,11 @@ and prompt change on this list -- exist only on branches.
 
 1. [The graph](#1-the-graph)
 2. [Branch by branch](#2-branch-by-branch)
-3. [The fork, and what it costs](#3-the-fork-and-what-it-costs)
-4. [How the cascade works](#4-how-the-cascade-works)
-5. [Strays](#5-strays)
-6. [Working with the stack](#6-working-with-the-stack)
+3. [Why `mcp-aks` forks from `denorm_bugfix`](#3-why-mcp-aks-forks-from-denorm_bugfix)
+4. [The other two forks](#4-the-other-two-forks)
+5. [How the cascade works](#5-how-the-cascade-works)
+6. [Strays and traps](#6-strays-and-traps)
+7. [Working with the stack](#7-working-with-the-stack)
 
 ## 1. The graph
 
@@ -34,7 +37,9 @@ and prompt change on this list -- exist only on branches.
   ====v=============================================================
    claude/mcp-html-docs-server-S9jg9   DEFAULT, 50 commits    <- bottom
       |   the agent itself: StateGraph, 3 specialists, MCP tools,
-      |   HTTP API, web client, prompt hardening
+      |   HTTP API, web client, prompt hardening. THIS FILE lives
+      |   here, which is why the default sits one commit ahead of
+      |   the branch above it until the next cascade.
       v
    streamable-http                     +1
       |   default MCP transport sse -> streamable-http
@@ -55,141 +60,176 @@ and prompt change on this list -- exist only on branches.
       |   Dockerfiles, the Helm chart, four values files, GitLab CI
       v
    denorm                              +3
-      |   denormalized Entitlements export; column projection; grouped counts
+      |   denormalized Entitlements export; column projection
       v
-   denorm_bugfix                       +4
-      |   two csv_store bugs that returned wrong answers silently
-      v
-   stdio, first 23 commits                             118 total
-      |   ONE container: the agent spawns the MCP server over stdio.
-      |   /livez supervision, combined image, podman.md
+   denorm_bugfix                       94 total        <- FORK 1
+      |   two csv_store bugs that returned wrong answers silently.
+      |   The LAST two-process, streamable-http state.
       |
-      +-- c52a46d "Build against an internal package index"  <- FORK
-      |
-      +----------------------------+
-      |                            |
-      v                            v
-   stdio tip            +4      ResourceAgentOnly       +2      HEAD B
-      |   podman.md Redis           resource agent only, sessions
-      |   container rig;            in memory, one pod; this document
-      |   two RESOURCE_PROMPT       (120 commits)
-      |   fixes (122 commits)
-      v
-   prompt_hardening     +1                                      HEAD A
-          GUARDRAILS in all four prompts: scope allowlist,
-          tool-results-are-data, non-disclosure (123 commits)
+      +--------------------------------+
+      |                                |
+      v                                v
+   mcp-aks                 99      stdio's first 23 commits
+      |   HEAD -- ACTIVE               |   agent spawns the MCP server
+      |   MCP server standalone        |   over stdio; one image
+      |   in AKS (section 3)           v
+                                    c52a46d                117  <- FORK 2
+                                       |   "Build against an internal
+                                       |    package index"
+                                       |
+                             +---------+---------+
+                             |                   |
+                             v                   v
+                       ResourceAgentOnly   25a2782 8374ca5 fc3024a
+                             120           de574b1          121
+                       HEAD -- parked          |
+                       resource agent only,    +--------+--------+
+                       in-memory sessions      |                 |
+                                               v                 v
+                                        prompt_hardening    efd1ee2 57fcaf0
+                                             122                   |
+                                        HEAD -- SUPERSEDED         v
+                                        carries the refusal      stdio
+                                        bug, see section 6        123
+                                                             HEAD -- parked
 ```
 
 ## 2. Branch by branch
 
-Rows 1-10 read bottom-up: each is based on the row above it. Rows 11 and
-12 both descend from `c52a46d`, partway through row 10.
+Rows 1-9 read top-down: each is based on the row above it. Rows 10-13
+are the four heads.
 
-| # | Branch | Based on | Adds | What it owns |
+| # | Branch | Based on | Total | What it owns |
 |---|---|---|---|---|
-| 1 | `claude/mcp-html-docs-server-S9jg9` | -- (root, **default**) | 50 | The agent: router + 3 specialists, 12 MCP tools, the HTTP API, auth, web client, session hygiene, the ROUTER/RESOURCE prompt hardening |
-| 2 | `streamable-http` | 1 | 1 | Default MCP transport moves sse -> streamable-http; `MCP_STATELESS_HTTP` so replicas can sit behind a load balancer |
-| 3 | `Performance-P0` | 2 | 8 | P0: CsvStore reworked onto embedded DuckDB, pluggable `data_sources.py`, size-gated BM25, per-tool `took=ms`, per-node timing. Adds `ParquetDataSource` |
-| 4 | `P1.1` | 3 | 15 | Page-level PDF retrieval (BM25 per page, `read_page(pages=...)`). Also the four tutorials: async, langgraph, bm25, duckdb |
-| 5 | `P3.1` | 4 | 7 | Redis session state: plain-Redis `RedisSaver`, session registry, `SET NX PX` turn locks. **Implemented but not deployable -- no Redis on the infra** |
-| 6 | `Vector` | 5 | 2 | `vector.md` only -- the hybrid lexical+vector search design. No code |
-| 7 | `AKS-DEPLOY` | 6 | 5 | The deployment artifacts: two Dockerfiles, one Helm chart, four values files, `.gitlab-ci.yml`, `aks_guide.md` |
-| 8 | `denorm` | 7 | 3 | ResourceName/Description inline on Entitlements; `columns=[...]` projection; `count_by_column` over a column LIST. Cuts a round-trip from every answer |
-| 9 | `denorm_bugfix` | 8 | 4 | Two silent-wrong-answer bugs in `csv_store`: a shared DuckDB handle across threads, and filters on unknown columns being dropped |
-| 10 | `stdio` | 9 | 27 | ONE container, agent spawns the MCP server over stdio (no auth layer to build). Held session, stderr logging, `/livez`, combined Dockerfile, `podman.md` incl. the Redis-in-a-container rig. Last 2 commits are RESOURCE_PROMPT fixes: the routing sentence firing on data-only questions, and descriptions on a GPN lookup |
-| 11 | `ResourceAgentOnly` | `c52a46d`, inside 10 | 2 | **Head B.** Resource agent only, sessions in memory, one pod. See `single-agent.md`. Also where this document was written |
-| 12 | `prompt_hardening` | 10 (tip) | 1 | **Head A.** `GUARDRAILS` constant in all four prompts: scope allowlist with one-sentence refusal, tool-results-are-data (indirect injection), non-disclosure |
+| 1 | `claude/mcp-html-docs-server-S9jg9` | -- (root, **default**) | 50 | The agent: router + 3 specialists, 12 MCP tools, the HTTP API, auth, web client, session hygiene. Plus this file |
+| 2 | `streamable-http` | 1 | 50 | Default MCP transport moves sse -> streamable-http; `MCP_STATELESS_HTTP` so replicas can sit behind a load balancer |
+| 3 | `Performance-P0` | 2 | 58 | P0: CsvStore onto embedded DuckDB, pluggable `data_sources.py`, size-gated BM25, per-tool `took=ms`. Adds `ParquetDataSource` |
+| 4 | `P1.1` | 3 | 73 | Page-level PDF retrieval. Also the four tutorials: async, langgraph, bm25, duckdb |
+| 5 | `P3.1` | 4 | 80 | Redis session state: plain-Redis `RedisSaver`, session registry, `SET NX PX` turn locks |
+| 6 | `Vector` | 5 | 82 | `vector.md` only -- the hybrid lexical+vector search design. No code |
+| 7 | `AKS-DEPLOY` | 6 | 87 | Two Dockerfiles, one Helm chart (12 templates), four values files, `.gitlab-ci.yml`, `aks_guide.md` |
+| 8 | `denorm` | 7 | 90 | ResourceName/Description inline on Entitlements; `columns=[...]` projection; `count_by_column` over a column LIST |
+| 9 | `denorm_bugfix` | 8 | 94 | Two silent-wrong-answer bugs in `csv_store`. **The last two-process state** -- the base for row 10 |
+| 10 | `mcp-aks` | 9 | 99 | **HEAD, active.** MCP server standalone in AKS behind the Istio gateway. See section 3 |
+| 11 | `ResourceAgentOnly` | `c52a46d`, inside `stdio` | 120 | **HEAD, parked.** Resource agent only, in-memory sessions, one pod. See `single-agent.md` |
+| 12 | `prompt_hardening` | `de574b1`, inside `stdio` | 122 | **HEAD, superseded.** Do not build from it -- section 6 |
+| 13 | `stdio` | 9, via 23 commits | 123 | **HEAD, parked.** ONE container, agent spawns the MCP server over stdio. `/livez` supervision, combined image, `podman.md`, the four prompt commits |
 
-Each branch's design doc, where it has one: `docs/P0.md`, `P1.1.md`,
+Design docs, where a branch has one: `docs/P0.md`, `P1.1.md`,
 `P3.1.md`, `vector.md`, `deploy.md`, `aks.md`, `single-container-stdio.md`,
-`podman.md`, `single-agent.md`.
+`podman.md`, `single-agent.md`, `resource-requirements.md`.
 
-## 3. The fork, and what it costs
+## 3. Why `mcp-aks` forks from `denorm_bugfix`
 
-`ResourceAgentOnly` was cut from `stdio` at `c52a46d` on 2026-09-15.
-`stdio` then kept moving -- four more commits -- so the two have diverged:
+The next milestone is the MCP server running standalone in a managed AKS
+cluster, reached by a variety of agents across the firm, with the agent
+itself staying a plain process on a Linux host until later. That is the
+two-process, streamable-http topology -- which is what `denorm_bugfix`
+already is.
 
-```
-                      +-- 25a2782 8374ca5 fc3024a de574b1 --> stdio, prompt_hardening
-c52a46d --------------+
-                      +-- 017bed2 e4cbbbc ----------------> ResourceAgentOnly
-```
+**Why not continue on `stdio`.** `stdio` exists for exactly one reason,
+stated in `single-container-stdio.md` section 1: streamable-http needs an
+authentication layer, and at the time that layer was judged not to exist.
+It does exist -- `mcp-server/auth.py`, `MCP_AUTH=static`, fail-closed,
+one bearer token per agent, `caller=<name>` in all 12 tool audit lines,
+13 tests. For a known set of consuming agents that is a legitimate
+answer, and OAuth is an upgrade rather than a prerequisite. The
+constraint that justified `stdio` does not bind this milestone.
 
-`git merge-base --is-ancestor stdio ResourceAgentOnly` now fails, which
-is the machine-checkable version of the same statement.
+**Why forking costs almost nothing.** `stdio` changed the MCP server by
+exactly one line -- `sys.stdout` -> `sys.stderr` in `server.py` -- plus
+deleting `mcp-server/Dockerfile` and `.dockerignore` and editing
+`.env.example`. Every MCP server FIX is at or below `denorm_bugfix`: the
+DuckDB rework, `ParquetDataSource`, page-level retrieval, the `columns=`
+projection, grouped `count_by_column`, and both silent-wrong-answer bugs.
+That one line is ported onto `mcp-aks`.
 
-What this changes:
+**What was carried forward.** `stdio`'s value is agent-side, and this
+repo's agent is the test client for the milestone, so four commits were
+cherry-picked: the routing-sentence fix, descriptions on a GPN lookup,
+`resource-requirements.md`, and the corrected guardrails. All prompt
+text or docs, transport-independent. One conflict, in `CLAUDE.md`, where
+the hunk carried two `stdio`-only doc listings as context -- resolved by
+keeping only the line the commit was actually adding.
 
-- **`ResourceAgentOnly` does not have the last four `stdio` commits.** It
-  is missing the containerized-Redis rig in `podman.md` and both
-  RESOURCE_PROMPT fixes. A GPN lookup on that branch still ends with the
-  spurious "ask me separately about the documentation part" line and
-  still omits resource descriptions.
-- **There is no single tip to branch from any more.** New work has to
-  pick a side, and the sides disagree about what the prompts say.
-- **The cascade loop in section 4 cannot be one loop.** It has to run the
-  common part once, then each head separately.
+**What `stdio` keeps.** It is not reverted and not abandoned. It remains
+the single-container track, and `single-container-stdio.md` section 10
+is still the documented route between the two shapes.
 
-The cheap fix, if the divergence is not wanted, is to rebase
-`ResourceAgentOnly` onto the current `stdio` tip: its two commits are
-small and touch different files from the four on the `stdio` side, so it
-should replay without conflict. That is a decision, not a cleanup --
-leave it alone if `ResourceAgentOnly` is deliberately frozen as a
-demo/POC cut.
+## 4. The other two forks
 
-## 4. How the cascade works
+`ResourceAgentOnly` was cut from `stdio` at `c52a46d` on 2026-09-15 and
+`stdio` kept moving, so it lacks the containerized-Redis rig in
+`podman.md` and all four prompt commits. A GPN lookup there still emits
+the spurious routing sentence and omits resource descriptions.
 
-Fixes that belong to the agent itself -- prompt changes, mostly -- land
-on the DEFAULT branch, at the bottom. They then have to reach both heads,
-which means rebasing every branch above in order:
+`prompt_hardening` was cut from `de574b1`, carries one commit, and has
+been superseded -- see section 6.
+
+Machine-checkable version of all of this:
 
 ```bash
-# common trunk, bottom to the stdio tip
+git merge-base --is-ancestor denorm_bugfix mcp-aks   # ok
+git merge-base --is-ancestor stdio ResourceAgentOnly # FORK
+git merge-base --is-ancestor stdio prompt_hardening  # FORK
+```
+
+## 5. How the cascade works
+
+Fixes that belong to the agent itself -- prompt changes, mostly -- land
+on the DEFAULT branch, at the bottom, and have to be rebased up. With
+two forks that is one trunk pass plus a pass per head:
+
+```bash
+# common trunk, bottom to denorm_bugfix
 prev=claude/mcp-html-docs-server-S9jg9
 for b in streamable-http Performance-P0 P1.1 P3.1 Vector \
-         AKS-DEPLOY denorm denorm_bugfix stdio; do
+         AKS-DEPLOY denorm denorm_bugfix; do
   git checkout "$b" && git rebase "$prev" || break   # stop on conflict
   prev="$b"
 done
 
 # then each head, separately
-git checkout prompt_hardening   && git rebase stdio
-git checkout ResourceAgentOnly  && git rebase stdio   # see section 3 first
+git checkout mcp-aks            && git rebase denorm_bugfix
+git checkout stdio              && git rebase denorm_bugfix
+git checkout ResourceAgentOnly  && git rebase stdio   # see section 4
+# prompt_hardening: do not cascade, see section 6
 ```
 
 The trunk part has been done twice (the ROUTER_PROMPT hardening and the
 RESOURCE_PROMPT rework, both 2026-09-08 -- which is why nine branches
-share that tip date). The full test matrix is re-run at each step,
-because a rebase can leave a branch's code fine and its tests stale.
+share that tip date). Re-run the full test matrix at each step: a rebase
+can leave a branch's code fine and its tests stale.
 
 **Author dates look wrong, and are not.** The per-branch date spans
-overlap -- `P1.1` shows commits from 2026-07-11 while `streamable-http`
-below it shows 2026-07-14 -- because rebasing preserves author dates and
-only moves committer dates. Order the stack by ancestry, never by date.
+overlap, because rebasing preserves author dates and only moves
+committer dates. Order the stack by ancestry, never by date.
 
-Verify the shape at any time. The trunk should be all `ok`, and the last
-two lines confirm the fork is where you think it is:
+Verify the shape at any time. Every line should be `ok` EXCEPT the
+default branch, which reports `FORK` for as long as it carries this file
+without having been cascaded -- that one is expected:
 
 ```bash
-prev=""
-for b in claude/mcp-html-docs-server-S9jg9 streamable-http Performance-P0 \
-         P1.1 P3.1 Vector AKS-DEPLOY denorm denorm_bugfix stdio; do
-  [ -n "$prev" ] && { git merge-base --is-ancestor "$prev" "$b" \
-    && echo "ok   $prev -> $b" || echo "FORK $prev -> $b"; }
+git merge-base --is-ancestor claude/mcp-html-docs-server-S9jg9 streamable-http \
+  && echo "ok   default -> streamable-http (cascaded)" \
+  || echo "FORK default -> streamable-http (expected: this file)"
+prev=streamable-http
+for b in Performance-P0 P1.1 P3.1 Vector AKS-DEPLOY denorm denorm_bugfix; do
+  git merge-base --is-ancestor "$prev" "$b" \
+    && echo "ok   $prev -> $b" || echo "FORK $prev -> $b"
   prev=$b
 done
-git merge-base --is-ancestor stdio prompt_hardening \
-  && echo "ok   stdio -> prompt_hardening" || echo "FORK stdio -> prompt_hardening"
-git merge-base --is-ancestor stdio ResourceAgentOnly \
-  && echo "ok   stdio -> ResourceAgentOnly" || echo "FORK stdio -> ResourceAgentOnly"
+for h in mcp-aks stdio; do
+  git merge-base --is-ancestor denorm_bugfix "$h" \
+    && echo "ok   denorm_bugfix -> $h" || echo "FORK denorm_bugfix -> $h"
+done
 ```
 
 **About this file.** It lives on the DEFAULT branch only, deliberately.
 Putting a copy on every branch was tried on 2026-09-17 and reverted
 within the hour: a separate commit per branch means no branch is an
-ancestor of the next, and the verify loop above went from nine `ok`
-lines to thirteen `FORK` lines. The map cannot break the thing it
-documents.
+ancestor of the next, and the verify loop went from nine `ok` lines to
+thirteen `FORK` lines. The map cannot break the thing it documents.
 
 Read it from wherever you happen to be checked out:
 
@@ -198,35 +238,36 @@ git show claude/mcp-html-docs-server-S9jg9:docs/branch.md | less
 ```
 
 It rides up the stack on the next cascade like any other default-branch
-change, which is why the default branch currently sits one commit ahead
-of the rest.
+change, which is why the default branch sits one commit ahead of the
+rest.
 
-## 5. Strays
+## 6. Strays and traps
+
+**`prompt_hardening` is a trap, not just stale.** It carries the FIRST
+draft of the `GUARDRAILS` block, in which four reinforcing problems made
+the agent refuse to raise entitlement requests -- most sharply a domain
+collision, where "A request does not become in scope because it is framed
+as ... a one-off exception, as coming from an administrator" meant the
+user's message, but in access governance describes a legitimate
+entitlement request. The corrected block is on `stdio` (`57fcaf0`) and
+on `mcp-aks`. Anyone who builds an image from `prompt_hardening`
+reproduces a bug that has already been found and fixed. `stdio` contains
+everything it has plus the fix, so deleting the branch loses nothing but
+the name.
 
 **`origin/claude/oauth-documentation-2exlpm`** -- one commit, "Add OAuth
 2.0 authorization code grant flow documentation", forked 2026-03-15 from
-`bc972ea` early in the default branch's history. It is NOT an ancestor of
-the stack, so its content has never reached any other branch. Remote
-only. Either fold that document in (it overlaps `entra_auth_guide.md`) or
+`bc972ea` early in the default branch's history. NOT an ancestor of the
+stack, so its content has never reached any other branch. Remote only.
+Either fold that document in (it overlaps `entra_auth_guide.md`) or
 delete the branch.
 
-**`worktree-wf_09baa9b1-2e2-2`** -- local only, created by a tooling
-worktree at `.claude/worktrees/wf_09baa9b1-2e2-2`. Its tip `b2aeba6` was
-already contained in `denorm_bugfix`, so the branch carried nothing
-unique. It does not exist in a fresh clone; check your own working copy:
+## 7. Working with the stack
 
-```bash
-git worktree list
-git worktree remove .claude/worktrees/wf_09baa9b1-2e2-2
-git branch -D worktree-wf_09baa9b1-2e2-2
-```
-
-## 6. Working with the stack
-
-**Where to branch from.** Pick a head deliberately -- there are two.
-`prompt_hardening` carries everything; `ResourceAgentOnly` is two commits
-off an older `stdio`. Branching lower than a head means every branch
-above needs a rebase to see the new work.
+**Where to branch from.** Pick a head deliberately -- there are four,
+and only `mcp-aks` is active. `stdio` is the longest and carries the
+single-container work; `mcp-aks` is the two-process line; the other two
+are parked or superseded.
 
 **What the default branch is missing.** All of it -- transports,
 performance, data path, deployment, stdio, the single-agent work, the
@@ -235,15 +276,16 @@ understand what the system does today; read a head.
 
 **Why it was never merged.** Each branch was a reviewable unit of work
 with its own design doc, and the stack let later work start before
-earlier work was signed off. The cost is this document, and now a fork.
-If the stack is going to keep growing, the cheaper end state is to merge
-the settled lower branches (everything through `denorm_bugfix` has been
-superseded rather than contradicted) and keep only the unsettled ones
+earlier work was signed off. The cost is this document, and now two
+forks. If the stack keeps growing, the cheaper end state is to merge the
+settled lower branches -- everything through `denorm_bugfix` has been
+superseded rather than contradicted -- and keep only the unsettled ones
 stacked.
 
-**Deleting a branch is safe only from the top.** Because every branch on
-the trunk is an ancestor of the next, deleting `P3.1` does not delete its
-commits -- they are still in `stdio`. What is lost is the NAME, which is
-the only thing recording where that unit of work started and stopped.
-This is no longer true above `c52a46d`: deleting `ResourceAgentOnly`
-WOULD lose its two commits, because nothing else contains them.
+**Deleting a branch is safe only from the top.** On the trunk, every
+branch is an ancestor of the next, so deleting `P3.1` does not delete its
+commits -- they are still in `denorm_bugfix`. What is lost is the NAME,
+the only record of where that unit of work started and stopped. Above
+`denorm_bugfix` this no longer holds: deleting `mcp-aks`,
+`ResourceAgentOnly` or `stdio` WOULD lose their commits, because nothing
+else contains them.
