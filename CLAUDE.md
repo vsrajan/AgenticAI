@@ -42,6 +42,7 @@ docs/
   aks.md          — AKS deployment analysis (topology, per-tier sizing, E2E latency budget)
   deploy.md       — deployment guide: podman local builds (registry-free), Helm chart, GitLab CI kaniko, dev->test->uat->prod
   resource-requirements.md — what the Resource specialist is for, stated against today's capability; which parts a conventional GPN/OU lookup application could not do, and which parts it would do better
+  mcp-aks.md      — MCP server standalone on AKS behind the Istio internal gateway (branch mcp-aks): what is already verified off-cluster, the four pre-flight questions, build/secrets/deploy, and the startupProbe and staging-marker checks that are easy to skip
 
 deploy/ (branch AKS-DEPLOY)
   chart/          — ONE Helm chart for both services (deployments incl. parquet initContainer, services, ingress, networkpolicy, HPA, PDBs, SecretProviderClass, configmaps)
