@@ -19,6 +19,7 @@ a value is needed more than once -- set them once per session.
 
 1. [What you need first](#1-what-you-need-first)
 2. [Pre-flight: four questions about the cluster](#2-pre-flight-four-questions-about-the-cluster)
+   - [2b. Validate the parquet access first](#2b-validate-the-parquet-access-before-deploying-anything)
 3. [Build the image](#3-build-the-image)
 4. [Push it to the registry](#4-push-it-to-the-registry)
 5. [Identity, roles and the one secret](#5-identity-roles-and-the-one-secret)
@@ -137,6 +138,64 @@ kubectl get pod <any-injected-pod> -o jsonpath='{.spec.initContainers[*].name}'
 
 `istio-proxy` listed there means native sidecars; absent means the
 proxy is an ordinary container that starts after initContainers.
+
+## 2b. Validate the parquet access before deploying anything
+
+The staging path is the one part of this that has never run against
+real storage, and it is far cheaper to prove from a VM than from a
+`CrashLoopBackOff`. `mcp-server/check_staging.py` exercises the SAME
+code the container runs -- `parquet_staging.stage()` and
+`ParquetDataSource` -- so a pass means the module works, not that a
+similar script does.
+
+It needs no code change to run outside the cluster. The container uses
+`DefaultAzureCredential`, whose chain tries `EnvironmentCredential`
+first, so a **service principal with a secret** is picked up exactly
+where AKS supplies a federated token instead. Same code, different
+variables. Useful when the test VM is in another subscription and a
+user-assigned managed identity is not an option.
+
+```bash
+cd mcp-server
+
+# credentials in the ENVIRONMENT, never on the command line --
+# an argument is visible in `ps` to every user on the box
+export AZURE_TENANT_ID=<tenant>
+export AZURE_CLIENT_ID=<application-client-id>
+export AZURE_CLIENT_SECRET=<secret>
+export MCP_PARQUET_STAGE_ACCOUNT=<storage-account>
+export MCP_PARQUET_STAGE_CONTAINER=<container>
+export MCP_PARQUET_STAGE_PREFIX=export
+
+uv run python check_staging.py                      # access + inventory only
+uv run python check_staging.py --download --twice   # + real download, + marker skip
+uv run python check_staging.py --download --duckdb  # + load the tables
+```
+
+Four phases, each exiting non-zero with a diagnosis rather than a
+traceback:
+
+1. **credentials** -- reports which mode the SDK will use (service
+   principal, workload identity, or neither) and acquires a real token
+   for `storage.azure.com`, so an auth failure is never mistaken for a
+   storage problem. The secret is never printed.
+2. **inventory** -- lists the prefix, separates data files from Spark
+   markers, totals the bytes, and prints the dataset folders it found
+   so you can see whether the layout matches `MCP_PARQUET_SOURCES`.
+3. **staging** -- calls the real `stage()`, checks the completion
+   marker was written, and with `--twice` proves the second run
+   downloads nothing. That second run is the container-restart case.
+4. **duckdb** -- loads the staged files through `ParquetDataSource`,
+   reports rows and columns per table, warns on any non-VARCHAR column
+   (the tool contract is string-based), and names which of
+   `EMPLOYEEID` / `ResourceID` / `ResourceName` /
+   `ResourceDescription` are present -- the columns Strategy 0 needs.
+
+The failure worth knowing in advance: **a 403 on listing means
+authenticated but not authorised.** Subscription Owner or Contributor
+does not grant data-plane access to blobs; the principal needs
+`Storage Blob Data Reader`. The script prints the exact `az role
+assignment create` for it.
 
 ## 3. Build the image
 
