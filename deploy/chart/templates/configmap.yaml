@@ -2,6 +2,7 @@
 # by the aks.md decisions) are literal here; per-environment knobs
 # come from values. Secrets never appear in a ConfigMap -- they are
 # in {{ include "agnes.secretName" . }} via the CSI driver.
+{{- if .Values.mcp.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -20,8 +21,17 @@ data:
   MCP_DB_PATH: "/duckdb/mcp_data.duckdb"  # disposable cache on emptyDir
   {{- if .Values.mcp.parquet.enabled }}
   MCP_DATA_SOURCE: "parquet"
-  # ABSOLUTE container paths on the initContainer-staged /data volume
+  # ABSOLUTE container paths under the staged /data volume
   MCP_PARQUET_SOURCES: {{ .Values.mcp.parquet.sources | quote }}
+  # -- staging, run by the container's entry point before the server --
+  # With these set, stage-parquet downloads the export; unset, it logs
+  # that it is not configured and skips. The pod's workload identity
+  # supplies the credentials, so no secret appears here.
+  MCP_PARQUET_STAGE_ACCOUNT: {{ required "set mcp.parquet.storageAccount" .Values.mcp.parquet.storageAccount | quote }}
+  MCP_PARQUET_STAGE_CONTAINER: {{ required "set mcp.parquet.container" .Values.mcp.parquet.container | quote }}
+  MCP_PARQUET_STAGE_PREFIX: {{ .Values.mcp.parquet.prefix | quote }}
+  MCP_PARQUET_STAGE_DEST: {{ .Values.mcp.parquet.dest | quote }}
+  MCP_PARQUET_STAGE_WORKERS: {{ .Values.mcp.parquet.workers | quote }}
   {{- else }}
   MCP_DATA_SOURCE: "csv"
   {{- end }}
@@ -29,6 +39,8 @@ data:
   MCP_LOG_LEVEL: {{ .Values.mcp.logLevel | quote }}
   MCP_DATA_REFRESH_MINUTES: {{ .Values.mcp.dataRefreshMinutes | quote }}
   MCP_SEARCH_MAX_ROWS: {{ .Values.mcp.searchMaxRows | quote }}
+{{- end }}
+{{- if .Values.agent.enabled }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -57,3 +69,4 @@ data:
   AGENT_API_LOCK_TIMEOUT_SECONDS: {{ .Values.agent.lockTimeoutSeconds | quote }}
   KEEP_LAST_N_MSGS: {{ .Values.agent.keepLastNMsgs | quote }}
   MAX_TOOL_CONTENT_LEN: {{ .Values.agent.maxToolContentLen | quote }}
+{{- end }}

@@ -1,3 +1,4 @@
+{{- if .Values.agent.enabled }}
 # the ingress routes to this service; nothing else needs the agent
 apiVersion: v1
 kind: Service
@@ -16,3 +17,4 @@ spec:
       port: 8080
       targetPort: http
       protocol: TCP
+{{- end }}

@@ -1,0 +1,65 @@
+# MCP-server-only overlay. Layer it OVER an environment file, never
+# instead of one -- the environment file still supplies the registry,
+# the managed identity, the Key Vault and the storage account:
+#
+#   helm upgrade --install agnes deploy/chart \
+#     -f deploy/values-dev.yaml \
+#     -f deploy/values-mcp-only.yaml \
+#     --set image.tag=$CI_COMMIT_SHORT_SHA
+#
+# This is the shape for the current milestone: the MCP server runs in
+# AKS and serves agents elsewhere -- other agents across the firm, and
+# for now the test agent running as a plain process on a Linux host.
+# docs/aks.md section 12 scenario B is the design.
+#
+# Keeping it a separate overlay rather than editing the environment
+# files preserves the promotion invariant from docs/deploy.md: the
+# same chart and the same image SHA move through every cluster, and
+# only values differ.
+
+agent:
+  # nothing agent-side renders: no Deployment, Service, ConfigMap,
+  # PDB, and no nginx ingress. The agent's own ConfigMap requires
+  # agent.azureOpenAI.endpoint and .deployment, so this also means an
+  # MCP-only release needs no Azure OpenAI configuration at all.
+  enabled: false
+
+istio:
+  enabled: true
+
+  # the internal DNS name clients resolve. Must match the certificate
+  # below, and be the name the firm's DNS points at the add-on's
+  # internal gateway.
+  host: "<mcp-dev.internal.example.com>"
+
+  # TLS terminates at the gateway, and the secret lives in the
+  # GATEWAY's namespace, not this release's. Leave it empty ONLY for a
+  # closed test: without it the bearer token crosses the network in
+  # cleartext.
+  tlsSecretName: "<mcp-tls-secret>"
+
+  # the mesh revision this cluster runs, e.g. asm-1-24. Find it with
+  #   az aks show -g <rg> -n <cluster> --query serviceMeshProfile
+  # Setting it here stamps the pod with istio.io/rev; if whoever owns
+  # the namespace labels it instead, leave this empty.
+  revision: ""
+
+  gateway:
+    # confirm against the cluster -- these are the add-on's defaults:
+    #   kubectl get svc -n aks-istio-ingress
+    namespace: aks-istio-ingress
+    selector:
+      istio: aks-istio-ingressgateway-internal
+
+mcp:
+  # the MCP tier is now the whole release, so the dev single-replica
+  # footprint is not necessarily what you want. Two replicas means a
+  # node drain or a revision upgrade does not take the tool API away
+  # from every consuming agent at once.
+  replicas: 2
+
+pdb:
+  # worth having once the MCP tier carries other teams' agents: it
+  # keeps one pod through voluntary disruptions. Needs replicas >= 2
+  # above to mean anything.
+  enabled: true

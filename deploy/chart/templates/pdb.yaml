@@ -2,6 +2,7 @@
 # keep at least one pod of each tier through voluntary disruptions
 # (node drains, cluster upgrades). Pointless with single replicas --
 # dev disables this.
+{{- if .Values.mcp.enabled }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -14,6 +15,8 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app.kubernetes.io/component: mcp
+{{- end }}
+{{- if .Values.agent.enabled }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -27,4 +30,5 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name }}
       app.kubernetes.io/component: agent
+{{- end }}
 {{- end }}

@@ -1,9 +1,23 @@
-{{- if .Values.networkPolicy.enabled }}
-# only agent pods may reach mcp pods, and only on :8000. The MCP
-# bearer token is the auth layer; this is the network layer under it.
-# Other in-cluster agents that should use the MCP tools get their own
-# allow rule here (plus their own token in MCP_AUTH_TOKENS) -- see
-# docs/aks.md section 12.
+{{- if and .Values.mcp.enabled .Values.networkPolicy.enabled }}
+# The network layer under the bearer token, as an allowlist you extend
+# consciously. Two sources can be admitted to mcp:8000:
+#
+#   - agent pods in this release, when the agent tier is deployed
+#   - the Istio gateway's namespace, which is how agents OUTSIDE the
+#     cluster arrive (docs/aks.md section 12, scenario B)
+#
+# Other in-cluster consumers get their own rule here plus their own
+# token in MCP_AUTH_TOKENS.
+#
+# With neither source enabled this policy admits NOTHING, which is the
+# correct fail-closed shape rather than an accident: an mcp tier with
+# no route in should not be reachable.
+#
+# Under a mesh this is defence in depth, not the real control.
+# AuthorizationPolicy is the mesh-native gate and identifies callers
+# by mTLS workload identity rather than by IP -- and traffic arriving
+# through a load balancer is commonly SNATed, so an IP-keyed rule
+# cannot see the original client at all.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -19,10 +33,17 @@ spec:
     - Ingress
   ingress:
     - from:
+        {{- if .Values.agent.enabled }}
         - podSelector:
             matchLabels:
               app.kubernetes.io/instance: {{ .Release.Name }}
               app.kubernetes.io/component: agent
+        {{- end }}
+        {{- if .Values.istio.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.istio.gateway.namespace }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8000

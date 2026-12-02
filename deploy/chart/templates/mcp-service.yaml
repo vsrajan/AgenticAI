@@ -1,3 +1,4 @@
+{{- if .Values.mcp.enabled }}
 # in-cluster only (ClusterIP): the agent reaches MCP at
 # http://<release>-mcp:8000/mcp; nothing outside the cluster does.
 # Protocol is plain TCP/HTTP -- never label MCP or Redis services
@@ -20,3 +21,4 @@ spec:
       port: 8000
       targetPort: http
       protocol: TCP
+{{- end }}

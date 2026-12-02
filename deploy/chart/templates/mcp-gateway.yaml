@@ -1,0 +1,74 @@
+{{- if and .Values.mcp.enabled .Values.istio.enabled }}
+# The MCP server's route in, for agents outside the cluster:
+#
+#   client -> internal DNS -> Istio gateway -> internal Azure LB
+#           -> {{ include "agnes.mcpName" . }}:8000 (ClusterIP) -> mcp pod
+#
+# Neither the gateway deployment nor its internal load balancer is
+# created here. Both belong to the AKS istio service mesh add-on and
+# are shared infrastructure; this only binds to them by selector.
+# mcp-service stays ClusterIP -- nothing about it changes.
+#
+# Confirm the gateway exists and is the INTERNAL one before deploying:
+#   kubectl get svc -n {{ .Values.istio.gateway.namespace }}
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "agnes.mcpName" . }}
+  labels:
+    {{- include "agnes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  selector:
+    {{- toYaml .Values.istio.gateway.selector | nindent 4 }}
+  servers:
+    {{- if .Values.istio.tlsSecretName }}
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - {{ required "set istio.host" .Values.istio.host | quote }}
+      tls:
+        mode: SIMPLE
+        # the secret lives in the GATEWAY's namespace, not this one
+        credentialName: {{ .Values.istio.tlsSecretName }}
+    {{- else }}
+    # PLAIN HTTP. The bearer token then crosses the network in
+    # cleartext, which is acceptable only for a closed test -- set
+    # istio.tlsSecretName before anything else connects.
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - {{ required "set istio.host" .Values.istio.host | quote }}
+    {{- end }}
+---
+# Envoy's default route timeout is 15s. Individual tool calls are
+# milliseconds, but streamable-http can hold a session stream open for
+# longer, so the timeout is set explicitly rather than inherited.
+#
+# No retries are configured on purpose: a retried tool call is a
+# repeated read today, but raise_entitlement_request is a WRITE, and
+# Envoy cannot tell them apart.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ include "agnes.mcpName" . }}
+  labels:
+    {{- include "agnes.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  hosts:
+    - {{ required "set istio.host" .Values.istio.host | quote }}
+  gateways:
+    - {{ include "agnes.mcpName" . }}
+  http:
+    - route:
+        - destination:
+            host: {{ include "agnes.mcpName" . }}
+            port:
+              number: 8000
+      timeout: {{ .Values.istio.routeTimeout }}
+{{- end }}

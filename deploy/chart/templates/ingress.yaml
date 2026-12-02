@@ -1,5 +1,8 @@
-{{- if .Values.ingress.enabled }}
-# TLS terminates here; only the agent is exposed. The SSE annotations
+{{- if and .Values.agent.enabled .Values.ingress.enabled }}
+# TLS terminates here; only the agent is exposed, and only when
+# the agent tier is deployed. The MCP server's own route is the
+# Istio Gateway/VirtualService in mcp-gateway.yaml -- a different
+# controller, so none of these nginx annotations apply to it. The SSE annotations
 # apply ingress-wide (simpler than a separate /stream route and
 # harmless for the JSON endpoints): buffering off so tokens reach the
 # client as they stream, and read/send timeouts sized to a full turn
