@@ -26,14 +26,18 @@ RUN uv sync --frozen --no-install-project --no-dev
 
 # project layer: source + baked-in docs (PDFs and the config JSONs;
 # see docs/deploy.md section 3 on what docs/ contains per build
-# context). Parquet data is NOT baked -- it is staged at runtime by
-# an initContainer (docs/P0.md section 11.9).
+# context). Parquet data is NOT baked -- the entry point stages it at
+# container start (parquet_staging.py; docs/P0.md section 11.9).
 COPY --chown=app:app src/ ./src/
 COPY --chown=app:app docs/ ./docs/
 RUN uv sync --frozen --no-dev
 
+COPY --chown=app:app docker-entrypoint.sh ./
+RUN chmod +x docker-entrypoint.sh
+
 EXPOSE 8000
 
-# --no-sync: the environment was built above; container start must
-# not re-resolve or write to it. Same entry point as the RHEL rig.
-CMD ["uv", "run", "--no-sync", "mcp-docs-server"]
+# the entry point stages the parquet data, then execs the server.
+# --no-sync lives inside it: the environment was built above and
+# container start must not re-resolve or write to it.
+ENTRYPOINT ["./docker-entrypoint.sh"]

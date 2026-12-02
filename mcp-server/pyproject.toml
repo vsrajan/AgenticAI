@@ -9,10 +9,15 @@ dependencies = [
     "rank-bm25>=0.2.2",
     "python-dotenv>=1.0.0",
     "duckdb>=1.0",
+    # parquet staging at container start (parquet_staging.py) --
+    # replaces the az cli the initContainer used to run
+    "azure-identity>=1.27",
+    "azure-storage-blob>=12.31",
 ]
 
 [project.scripts]
 mcp-docs-server = "mcp_docs_server.server:main"
+stage-parquet = "mcp_docs_server.parquet_staging:main"
 
 [build-system]
 requires = ["hatchling"]
