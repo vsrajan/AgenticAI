@@ -179,11 +179,27 @@ def list_inventory(cred, account: str, container: str, prefix: str):
                  --prefix '' --num-results 20 -o table
              """)
 
-    data = [b for b in blobs if not Path(b.name).name.startswith("_")]
+    data = [b for b in blobs if not Path(b.name).name.startswith("_")
+            and not b.name.endswith("/")]
     markers = len(blobs) - len(data)
+
+    # the same structural rule stage() uses: a name with other names
+    # under it is a directory, not a file. Without this the inventory
+    # would count ADLS Gen2 directory placeholders as data files and
+    # disagree with what phase 3 actually downloads.
+    from mcp_docs_server.parquet_staging import _directory_placeholders
+
+    placeholders = _directory_placeholders({b.name for b in data})
+    data = [b for b in data if b.name not in placeholders]
+
     total = sum(b.size or 0 for b in data)
     print(f"{OK}{len(blobs)} blobs under {prefix!r}: "
           f"{len(data)} data files, {markers} Spark markers skipped")
+    if placeholders:
+        print(f"{INFO}{len(placeholders)} directory placeholder blob(s) "
+              f"skipped, e.g. {sorted(placeholders)[0]!r}")
+        print(f"{INFO}(zero-byte blobs naming a directory -- ADLS Gen2 with a "
+              "hierarchical namespace makes these)")
     print(f"{INFO}{total / 1048576:.1f} MiB to stage")
 
     # the shape ParquetDataSource expects: <prefix>/<Dataset>.parquet/part-*

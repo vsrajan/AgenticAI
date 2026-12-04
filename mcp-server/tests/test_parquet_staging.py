@@ -232,3 +232,82 @@ def test_main_stages_when_configured(monkeypatch, tmp_path):
     # dest is created before staging runs, so the download has
     # somewhere to land on a fresh emptyDir
     assert (tmp_path / "data").is_dir()
+
+# -- directory placeholder blobs (ADLS Gen2 / Storage Explorer) --
+
+def _export_with_placeholders(n=2):
+    """A real-world listing: zero-byte blobs standing in for directories.
+
+    This is what broke a live run -- "export" came back as a blob, got
+    written as a FILE, and then the directory "export/" that the part
+    files need could not be created.
+    """
+    blobs = [
+        FakeBlob("export", "d0", b""),                      # directory
+        FakeBlob("export/Resource.parquet", "d1", b""),      # directory
+    ]
+    blobs += [
+        FakeBlob(f"export/Resource.parquet/part-{i:05d}.parquet", f"e{i}", b"x" * (i + 1))
+        for i in range(n)
+    ]
+    blobs.append(FakeBlob("export/Resource.parquet/_SUCCESS", "s", b""))
+    return blobs
+
+
+def test_directory_placeholders_are_not_downloaded(tmp_path):
+    client = FakeContainerClient(_export_with_placeholders())
+    count = stage("acct", "cont", "export", tmp_path, client=client)
+
+    # only the two part files
+    assert count == 2
+    assert "export" not in client.downloaded
+    assert "export/Resource.parquet" not in client.downloaded
+    # and the paths they occupied are directories, not files
+    assert (tmp_path / "export").is_dir()
+    assert (tmp_path / "export/Resource.parquet").is_dir()
+
+
+def test_placeholder_run_is_single_threaded_safe(tmp_path):
+    # the live failure surfaced with 8 workers racing on the same parent
+    client = FakeContainerClient(_export_with_placeholders(n=12))
+    assert stage("acct", "cont", "export", tmp_path, workers=8, client=client) == 12
+
+
+def test_trailing_slash_names_are_skipped(tmp_path):
+    blobs = [FakeBlob("export/", "d", b"")] + _export(1)
+    client = FakeContainerClient(blobs)
+    stage("acct", "cont", "export", tmp_path, client=client)
+    assert "export/" not in client.downloaded
+
+
+def test_placeholders_do_not_change_the_digest(tmp_path):
+    # the marker must not flap just because a placeholder appears or
+    # disappears -- only real files count
+    with_ph = FakeContainerClient(_export_with_placeholders(n=3))
+    assert stage("acct", "cont", "export", tmp_path, client=with_ph) == 3
+
+    without_ph = FakeContainerClient([
+        FakeBlob(f"export/Resource.parquet/part-{i:05d}.parquet", f"e{i}", b"x" * (i + 1))
+        for i in range(3)
+    ] + [FakeBlob("export/Resource.parquet/_SUCCESS", "s", b"")])
+    assert stage("acct", "cont", "export", tmp_path, client=without_ph) == 0
+
+
+def test_a_file_blocking_a_needed_directory_is_a_clear_error(tmp_path):
+    # defence in depth: something else left a file where a directory
+    # must go. The bare pathlib error names the directory and not the
+    # blob, so stage() raises its own.
+    (tmp_path / "export").write_text("not a directory")
+    client = FakeContainerClient(_export(1))
+    with pytest.raises(RuntimeError, match="already exists and is not a directory"):
+        stage("acct", "cont", "export", tmp_path, client=client)
+
+
+def test_directory_placeholders_helper():
+    from mcp_docs_server.parquet_staging import _directory_placeholders
+
+    names = {"export", "export/a.parquet", "export/d", "export/d/b.parquet",
+             "standalone.parquet"}
+    assert _directory_placeholders(names) == {"export", "export/d"}
+    # nothing to strip when every name is a leaf
+    assert _directory_placeholders({"a.parquet", "b.parquet"}) == set()

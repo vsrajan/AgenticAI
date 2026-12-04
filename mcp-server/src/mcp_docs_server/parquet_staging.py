@@ -51,6 +51,30 @@ def _is_marker(blob_name: str) -> bool:
     return Path(blob_name).name.startswith("_")
 
 
+def _directory_placeholders(names: set[str]) -> set[str]:
+    """Names that are directories, not files, and must not be downloaded.
+
+    ADLS Gen2 with a hierarchical namespace, and tools like Storage
+    Explorer, represent a directory as a zero-byte blob whose name is
+    the directory path -- "export" alongside "export/Resource.parquet/
+    part-0.parquet". Downloading that as a file puts a FILE where the
+    next task needs a DIRECTORY, and pathlib's mkdir(exist_ok=True)
+    re-raises when the path exists but is not a directory, so the whole
+    staging run dies with a FileExistsError naming the directory.
+
+    Detected structurally rather than by size: a name is a directory
+    exactly when some other name lives underneath it. That holds
+    whatever the placeholder's size or metadata, and never discards a
+    real file.
+    """
+    ancestors: set[str] = set()
+    for name in names:
+        parts = name.split("/")
+        for i in range(1, len(parts)):
+            ancestors.add("/".join(parts[:i]))
+    return names & ancestors
+
+
 def _inventory_digest(entries: list[tuple[str, str, int]]) -> str:
     """Hash of name:etag:size over every blob we intend to stage.
 
@@ -94,13 +118,21 @@ def stage(account: str, container: str, prefix: str, dest: Path,
     logger.info("Listing blobs in %s/%s prefix=%r", account, container, prefix)
     entries: list[tuple[str, str, int]] = []
     skipped_markers = 0
+    raw: list[tuple[str, str, int]] = []
     for blob in client.list_blobs(name_starts_with=prefix):
+        if blob.name.endswith("/"):
+            # some tools report a directory as a name with a trailing
+            # slash; there is no file to fetch
+            continue
         if _is_marker(blob.name):
             skipped_markers += 1
             continue
         # etag is quoted by the service; strip for a stable digest
         etag = (blob.etag or "").strip('"')
-        entries.append((blob.name, etag, blob.size or 0))
+        raw.append((blob.name, etag, blob.size or 0))
+
+    placeholders = _directory_placeholders({name for name, _, _ in raw})
+    entries = [e for e in raw if e[0] not in placeholders]
 
     if not entries:
         raise RuntimeError(
@@ -112,8 +144,9 @@ def stage(account: str, container: str, prefix: str, dest: Path,
     digest = _inventory_digest(entries)
     if _read_marker(dest) == digest:
         logger.info(
-            "Staged copy is current (%d files, %d markers skipped) -- "
-            "nothing to download", len(entries), skipped_markers)
+            "Staged copy is current (%d files, %d markers and %d directory "
+            "placeholders skipped) -- nothing to download",
+            len(entries), skipped_markers, len(placeholders))
         return 0
 
     # remove the marker FIRST: if this download dies partway, the next
@@ -124,11 +157,31 @@ def stage(account: str, container: str, prefix: str, dest: Path,
     total_bytes = sum(size for _, _, size in entries)
     logger.info("Staging %d files (%.1f MiB) into %s with %d workers",
                 len(entries), total_bytes / 1048576, dest, workers)
+    if placeholders:
+        logger.info("Skipped %d directory placeholder blob(s), e.g. %r",
+                    len(placeholders), sorted(placeholders)[0])
 
     def fetch(entry: tuple[str, str, int]) -> int:
         name, _etag, size = entry
         target = dest / name
-        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError) as exc:
+            # a non-directory occupies a path this file needs. Could be
+            # ANY ancestor, not just the immediate parent, so find it
+            # rather than guess -- pathlib's own error names the
+            # directory it could not create and not the file in the way.
+            blocker = next(
+                (p for p in reversed(target.parents)
+                 if p.exists() and not p.is_dir()),
+                target.parent,
+            )
+            raise RuntimeError(
+                f"Cannot stage {name!r}: {blocker} already exists and is not "
+                "a directory. A zero-byte blob with that exact name is "
+                "almost certainly a directory placeholder -- clear the "
+                "staging directory and retry, and report it if it recurs."
+            ) from exc
         with open(target, "wb") as fh:
             client.download_blob(name).readinto(fh)
         return size
