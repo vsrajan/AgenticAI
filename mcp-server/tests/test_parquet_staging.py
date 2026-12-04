@@ -388,3 +388,38 @@ def test_remove_stale_never_deletes_a_directory(tmp_path):
 
     assert _remove_stale(tmp_path, expected) == 0
     assert (tmp_path / "d" / "sub").is_dir()
+
+# -- entry points must read the project's .env --
+
+def test_every_console_script_loads_the_dotenv():
+    """Each entry point is its own process and must load .env itself.
+
+    stage-parquet shipped without this: server.py loaded .env, so the
+    server worked, while stage-parquet saw none of it and logged
+    "staging not configured" then exited 0. The chained entry point
+    then started a server with no data -- a quiet success, which is the
+    failure mode this project keeps having to design against.
+
+    Structural rather than behavioural because load_dotenv runs at
+    import time, so a new entry point added without it would pass any
+    test that imports the module first. This catches it at the source.
+    """
+    import re
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    scripts = tomllib.loads((root / "pyproject.toml").read_text())["project"]["scripts"]
+    assert scripts, "no console scripts declared"
+
+    for name, target in scripts.items():
+        module = target.split(":")[0].replace(".", "/")
+        source = (root / "src" / f"{module}.py").read_text()
+        assert re.search(r"load_dotenv\(", source), (
+            f"console script {name!r} -> {target} does not load .env. "
+            "Every entry point is a separate process; without this it "
+            "silently ignores the project's configuration."
+        )
+        assert 'parents[2] / ".env"' in source, (
+            f"{target} loads a .env from somewhere other than the project "
+            "root, so the two entry points would read different files"
+        )

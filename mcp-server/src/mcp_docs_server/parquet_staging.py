@@ -35,7 +35,16 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 logger = logging.getLogger("mcp_docs_server.staging")
+
+# stage-parquet is its own entry point, so it must load the .env the
+# server loads -- nothing else in this process does it. In a container
+# the pod spec supplies real environment variables and this is a no-op;
+# on a developer box it is the difference between staging the export
+# and silently skipping it.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 # written only after every file has landed, so a crash mid-download
 # leaves no marker and the next start re-stages
