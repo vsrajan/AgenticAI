@@ -311,3 +311,80 @@ def test_directory_placeholders_helper():
     assert _directory_placeholders(names) == {"export", "export/d"}
     # nothing to strip when every name is a leaf
     assert _directory_placeholders({"a.parquet", "b.parquet"}) == set()
+
+# -- stale files from a previous export --
+
+def test_renamed_part_files_do_not_accumulate(tmp_path):
+    """The failure this guards: Spark renames parts on every export.
+
+    Overwriting by name leaves the old generation in place, read_parquet
+    globs *.parquet, and DuckDB reads both as one table -- duplicated
+    rows with a plausible count and no error.
+    """
+    first = FakeContainerClient([
+        FakeBlob(f"export/Resource.parquet/part-{i:05d}-aaaa-c000.snappy.parquet",
+                 f"a{i}", b"old") for i in range(3)
+    ])
+    stage("acct", "cont", "export", tmp_path, client=first)
+
+    second = FakeContainerClient([
+        FakeBlob(f"export/Resource.parquet/part-{i:05d}-bbbb-c000.snappy.parquet",
+                 f"b{i}", b"new") for i in range(3)
+    ])
+    stage("acct", "cont", "export", tmp_path, client=second)
+
+    on_disk = sorted(p.name for p in
+                     (tmp_path / "export/Resource.parquet").iterdir())
+    assert len(on_disk) == 3, f"old generation survived: {on_disk}"
+    assert all("bbbb" in n for n in on_disk)
+
+
+def test_a_colocated_duckdb_cache_is_not_deleted(tmp_path):
+    # MCP_PARQUET_STAGE_DEST and MCP_DB_PATH are separate volumes in the
+    # container but the same folder in many local rigs
+    (tmp_path / "export").mkdir(parents=True)
+    db = tmp_path / "export" / ".mcp_data.duckdb"
+    db.write_text("not parquet")
+    wal = tmp_path / "export" / ".mcp_data.duckdb.wal"
+    wal.write_text("wal")
+
+    client = FakeContainerClient(_export(2))
+    stage("acct", "cont", "export", tmp_path, client=client)
+
+    assert db.exists(), "the duckdb cache was deleted"
+    assert wal.exists(), "the duckdb wal was deleted"
+
+
+def test_files_outside_the_staged_directories_are_untouched(tmp_path):
+    (tmp_path / "unrelated").mkdir()
+    keep = tmp_path / "unrelated" / "notes.parquet"
+    keep.write_text("mine")
+
+    client = FakeContainerClient(_export(2))
+    stage("acct", "cont", "export", tmp_path, client=client)
+
+    assert keep.exists()
+
+
+def test_no_cleanup_when_the_inventory_is_unchanged(tmp_path):
+    client = FakeContainerClient(_export(2))
+    stage("acct", "cont", "export", tmp_path, client=client)
+
+    # a stray file appears, then stage() runs again with the SAME
+    # inventory -- it must skip entirely, cleanup included
+    stray = tmp_path / "export/Resource.parquet" / "stray.parquet"
+    stray.write_text("x")
+    assert stage("acct", "cont", "export", tmp_path, client=client) == 0
+    assert stray.exists(), "cleanup ran on a no-op staging run"
+
+
+def test_remove_stale_never_deletes_a_directory(tmp_path):
+    from mcp_docs_server.parquet_staging import _remove_stale
+
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "sub").mkdir()
+    (tmp_path / "d" / "keep.parquet").write_text("k")
+    expected = {tmp_path / "d" / "keep.parquet"}
+
+    assert _remove_stale(tmp_path, expected) == 0
+    assert (tmp_path / "d" / "sub").is_dir()

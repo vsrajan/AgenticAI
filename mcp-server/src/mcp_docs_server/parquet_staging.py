@@ -75,6 +75,45 @@ def _directory_placeholders(names: set[str]) -> set[str]:
     return names & ancestors
 
 
+def _remove_stale(dest: Path, expected: set[Path]) -> int:
+    """Delete staged files the new inventory does not contain.
+
+    Downloading overwrites by NAME, and Spark part files usually carry
+    a uuid or attempt id (part-00000-<uuid>-c000.snappy.parquet), so a
+    re-export produces different names and the previous generation
+    survives alongside it. read_parquet globs *.parquet, so DuckDB then
+    reads BOTH generations as one table: duplicated rows, right-looking
+    counts, no error anywhere.
+
+    Scoped deliberately tight -- only files directly inside directories
+    this inventory writes into, never a directory, and never a dotfile.
+    The dotfile rule is what protects a co-located DuckDB cache and its
+    .wal: MCP_PARQUET_STAGE_DEST and MCP_DB_PATH are separate volumes in
+    the container but the same folder in plenty of local rigs, and the
+    default db name is .mcp_data.duckdb. Spark part files never start
+    with a dot.
+
+    Runs only when a download is about to happen -- an unchanged
+    inventory has nothing stale by definition. Runs BEFORE the download
+    rather than after, so peak disk is one generation and not two; the
+    marker is already gone at this point, so a failure here or during
+    the download means a full re-stage next start either way.
+    """
+    removed = 0
+    for directory in {p.parent for p in expected}:
+        if not directory.is_dir():
+            continue
+        for child in directory.iterdir():
+            if not child.is_file() or child.name.startswith("."):
+                continue
+            if child in expected:
+                continue
+            logger.info("Removing stale staged file %s", child)
+            child.unlink()
+            removed += 1
+    return removed
+
+
 def _inventory_digest(entries: list[tuple[str, str, int]]) -> str:
     """Hash of name:etag:size over every blob we intend to stage.
 
@@ -154,12 +193,17 @@ def stage(account: str, container: str, prefix: str, dest: Path,
     marker = dest / MARKER_NAME
     marker.unlink(missing_ok=True)
 
+    expected = {dest / name for name, _, _ in entries}
+    removed = _remove_stale(dest, expected)
+
     total_bytes = sum(size for _, _, size in entries)
     logger.info("Staging %d files (%.1f MiB) into %s with %d workers",
                 len(entries), total_bytes / 1048576, dest, workers)
     if placeholders:
         logger.info("Skipped %d directory placeholder blob(s), e.g. %r",
                     len(placeholders), sorted(placeholders)[0])
+    if removed:
+        logger.info("Removed %d file(s) left by a previous export", removed)
 
     def fetch(entry: tuple[str, str, int]) -> int:
         name, _etag, size = entry

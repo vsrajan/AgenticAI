@@ -143,6 +143,18 @@ leaning hard on autoscaling.
   the per-pod fingerprint sweeper (`MCP_DATA_REFRESH_MINUTES`) keeps
   it fresh. Replicas can disagree about freshness for at most one
   sweep interval after a source change -- harmless for this workload.
+- The DuckDB cache gets its OWN `emptyDir` (`/duckdb`), separate from
+  the staged parquet (`/data`), and that is a decision rather than
+  housekeeping. DuckDB takes an EXCLUSIVE file lock, so its database
+  can never live on a volume shared between replicas. `/data` can, and
+  is the obvious candidate: once N replicas each download the same
+  multi-GB export, the fix is to populate that volume once and mount
+  it read-only, which is also the shape the refresh-sidecar note below
+  assumes. Functionally the two volumes are identical today -- both
+  `emptyDir`, both disposable with the pod. The split costs nothing and
+  keeps that option open; merging them would close it.
+  `MCP_PARQUET_STAGE_DEST` and `MCP_DB_PATH` are what place each one,
+  so a local rig is free to put both in a single directory.
 - Production rows are PARQUET EXPORTS in Azure Storage (Spark jobs
   write folder-of-part-files datasets; P0 section 11.9), loaded via
   MCP_DATA_SOURCE=parquet. On AKS the staging step (az cli /

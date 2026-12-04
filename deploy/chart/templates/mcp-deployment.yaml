@@ -105,6 +105,15 @@ spec:
       volumes:
         # staged parquet + the DuckDB cache are pod-local and
         # disposable -- both rebuild from source (docs/aks.md s4)
+        #
+        # TWO volumes, not one, and the reason is not tidiness: DuckDB
+        # takes an EXCLUSIVE file lock, so its database can never live
+        # on a volume shared between replicas. /data can -- the obvious
+        # next step when N replicas each download the same multi-GB
+        # export is to populate it once and mount it read-only, and
+        # aks.md s4 already contemplates something else writing there.
+        # Merging these would foreclose that. Functionally they are
+        # identical today; the split is what keeps the option open.
         - name: data
           emptyDir: {}
         - name: duckdb
