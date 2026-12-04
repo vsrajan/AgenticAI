@@ -48,6 +48,7 @@ import logging
 import os
 import sys
 import tempfile
+import textwrap
 import time
 from pathlib import Path
 
@@ -78,8 +79,10 @@ INFO = "       "
 def fail(msg: str, hint: str = "") -> None:
     print(f"{BAD}{msg}")
     if hint:
-        for line in hint.strip().splitlines():
-            print(f"{INFO}{line.strip()}")
+        # dedent the block as a whole rather than stripping each line, so
+        # aligned columns in a hint survive
+        for line in textwrap.dedent(hint).strip("\n").splitlines():
+            print(f"{INFO}{line}")
     sys.exit(1)
 
 
@@ -303,7 +306,30 @@ def main() -> int:
     workers = int(os.environ.get("MCP_PARQUET_STAGE_WORKERS", "8"))
     if not account or not container:
         fail("MCP_PARQUET_STAGE_ACCOUNT and _CONTAINER must both be set",
-             "These are the same variables the pod spec sets, on purpose.")
+             """
+             Put them in mcp-server/.env (gitignored, the same file the
+             server reads). The full set this script uses:
+
+               REQUIRED
+                 MCP_PARQUET_STAGE_ACCOUNT     storage account name only,
+                                               no https:// and no suffix
+                 MCP_PARQUET_STAGE_CONTAINER   blob container
+                 AZURE_TENANT_ID               tenant guid
+                 AZURE_CLIENT_ID               APPLICATION (client) id of the
+                                               app registration, not its
+                                               object id
+                 AZURE_CLIENT_SECRET           service principal secret
+
+               OPTIONAL
+                 MCP_PARQUET_STAGE_PREFIX      path prefix; empty means the
+                                               whole container
+                 MCP_PARQUET_STAGE_WORKERS     parallel downloads, default 8
+
+             NOT used here: MCP_PARQUET_STAGE_DEST is for the container --
+             this script downloads to --dest or a temp directory. No
+             subscription id is needed either: the blob data plane
+             addresses the account by URL.
+             """)
 
     print(f"account={account} container={container} prefix={prefix!r} "
           f"workers={workers}")
